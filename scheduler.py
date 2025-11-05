@@ -3,6 +3,7 @@ import logging
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, desc
 
 from db import AsyncSessionLocal, init_db
 from models import ExchangeRate
@@ -16,7 +17,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-scheduler = AsyncIOScheduler(timezone=TIMEZONE)
+scheduler = AsyncIOScheduler(
+    timezone=TIMEZONE,
+    job_defaults={"coalesce": True, "max_instances": 1}
+)
 _scheduler_started = False
 _update_in_progress = False
 
@@ -45,6 +49,27 @@ async def update_exchange_rate():
             return
         
         session = AsyncSessionLocal()
+
+        # Защита от дубликатов: проверяем последнюю запись
+        now_dt = get_naive_datetime()
+        result = await session.execute(
+            select(ExchangeRate)
+            .where(ExchangeRate.currency == "USD")
+            .order_by(desc(ExchangeRate.created_at))
+            .limit(1)
+        )
+        last_rate = result.scalar_one_or_none()
+        if last_rate is not None:
+            seconds_diff = (now_dt - last_rate.created_at).total_seconds()
+            if seconds_diff < 50:
+                logger.warning(
+                    "Последняя запись слишком свежая (%.1f сек), пропускаем",
+                    seconds_diff
+                )
+                return
+            if str(last_rate.rate) == str(rate_value) and now_dt.strftime("%Y-%m-%d %H:%M") == last_rate.created_at.strftime("%Y-%m-%d %H:%M"):
+                logger.warning("Та же минута и тот же курс, пропускаем дублирование")
+                return
         new_rate = ExchangeRate(
             currency="USD",
             rate=rate_value,
