@@ -17,10 +17,22 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 scheduler = AsyncIOScheduler(timezone=TIMEZONE)
+_scheduler_started = False
+_update_in_progress = False
 
 
 async def update_exchange_rate():
     """Обновляет курс валюты и сохраняет в БД."""
+    global _update_in_progress
+    
+    if _update_in_progress:
+        logger.warning(
+            "Обновление курса уже выполняется, "
+            "пропускаем повторный запуск"
+        )
+        return
+    
+    _update_in_progress = True
     logger.info("Запуск задачи обновления курса валюты...")
     
     session = None
@@ -29,6 +41,7 @@ async def update_exchange_rate():
         
         if rate_value is None:
             logger.error("Не удалось получить курс валюты, пропускаем обновление")
+            _update_in_progress = False
             return
         
         session = AsyncSessionLocal()
@@ -53,10 +66,17 @@ async def update_exchange_rate():
     finally:
         if session:
             await session.close()
+        _update_in_progress = False
 
 
 def start_scheduler():
     """Запускает планировщик задач."""
+    global _scheduler_started
+    
+    if _scheduler_started:
+        logger.warning("Планировщик уже запущен, пропускаем повторный запуск")
+        return
+    
     logger.info("Инициализация планировщика задач...")
     
     interval = get_interval()
@@ -67,10 +87,14 @@ def start_scheduler():
         id='update_exchange_rate',
         name='Обновление курса USD',
         replace_existing=True,
-        max_instances=1
+        max_instances=1,
+        misfire_grace_time=300
     )
     
-    scheduler.start()
+    if not scheduler.running:
+        scheduler.start()
+        _scheduler_started = True
+    
     logger.info(
         f"Планировщик задач запущен. "
         f"Обновление курса каждые {interval} минут."

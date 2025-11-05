@@ -61,3 +61,5 @@ Thumbs.db
 # Project specific
 config.ini
 
+tests/
+tests/*

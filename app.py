@@ -30,13 +30,11 @@ async def lifespan(app: FastAPI):
     logger.info("Запуск планировщика задач...")
     start_scheduler()
     
-    logger.info("Выполнение первоначального обновления курса...")
-    await update_exchange_rate()
-    
     yield
     
     logger.info("Остановка планировщика...")
-    scheduler.shutdown()
+    if scheduler.running:
+        scheduler.shutdown(wait=False)
     
     logger.info("Закрытие соединений с БД...")
     await close_db()
@@ -189,4 +187,4 @@ async def update_rate(
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8001)
